@@ -253,7 +253,7 @@ public class MirrorActivity extends ComponentActivity {
 
     private void success(Bitmap photo) {
         done = true;
-        if (!test) RingService.finish(this);
+        if (!test) { RingService.finish(this); h.postDelayed(this::closeLeftover, 1500); }
         if (provider != null) provider.unbindAll();
         brightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
         root.removeAllViews();
@@ -265,12 +265,14 @@ public class MirrorActivity extends ComponentActivity {
         iv.setContentDescription("Aynadaki fotoğrafın");
         if (photo != null) iv.setImageBitmap(photo);
         root.addView(iv, new LinearLayout.LayoutParams(MP, 0, 1));
-        if (!test) {
-            TextView o = Ui.text(this, "Telefonun kendi alarmı hâlâ çalıyorsa Kapat'a bas, sonra onu da kapat. Ertelersen yeniden ayna ister.", 16, Ui.DIM);
-            o.setGravity(Gravity.CENTER);
-            root.addView(o, Ui.lp(this, MP, WC, 10));
-        }
         root.addView(Ui.button(this, "Kapat", true, v -> finish()), Ui.lp(this, MP, WC, 16));
+    }
+
+    /** Telefonun alarmı baştan kapatılamadıysa: fotoğraftan sonra aradan çekilip onu da kapattırır. */
+    private void closeLeftover() {
+        if (isFinishing() || !RingService.otherAlarmPlaying(this)) return;
+        CloserService.begin(20_000);
+        finish();
     }
 
     /** Ayna ya da kamera kullanılamıyorsa: arka arkaya 10 çarpma sorusu. Ses bu sırada çalmaya devam eder. */

@@ -25,6 +25,11 @@
             android:showWhenLocked="true" android:turnScreenOn="true" android:screenOrientation="portrait"/>
         <service android:name=".RingService" android:exported="false" android:directBootAware="true"
             android:foregroundServiceType="mediaPlayback"/>
+        <service android:name=".CloserService" android:exported="true" android:directBootAware="true"
+            android:label="Ayna Alarm" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+            <meta-data android:name="android.accessibilityservice" android:resource="@xml/closer"/>
+        </service>
         <receiver android:name=".AlarmReceiver" android:exported="true" android:directBootAware="true">
             <intent-filter>
                 <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED"/>

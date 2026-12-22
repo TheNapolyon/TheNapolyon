@@ -70,7 +70,7 @@ public class MainActivity extends Activity {
     private void draw() {
         root.removeAllViews();
         root.addView(Ui.text(this, "Ayna Alarm", 30, Ui.TEXT));
-        root.addView(Ui.text(this, "Telefonunun alarmı çalınca devreye girer. Buradan alarm kurman gerekmez.", 16, Ui.DIM), Ui.lp(this, MP, WC, 4));
+        root.addView(Ui.text(this, "Telefonunun alarmı çalınca onu kapatır, yerine geçer. Buradan alarm kurman gerekmez.", 16, Ui.DIM), Ui.lp(this, MP, WC, 4));
         permissions();
         root.addView(card(), Ui.lp(this, MP, WC, 16));
         root.addView(Ui.button(this, "Telefonun alarmlarını aç", true, v -> {
@@ -78,6 +78,15 @@ public class MainActivity extends Activity {
         }), Ui.lp(this, MP, WC, 20));
         root.addView(Ui.button(this, "Aynayı şimdi dene (ses çalmaz)", false,
                 v -> startActivity(new Intent(this, MirrorActivity.class).putExtra("test", true))), Ui.lp(this, MP, WC, 12));
+        String report = Alarms.prefs(this).getString("report", null);
+        if (report != null) root.addView(Ui.button(this, "Son alarmın raporunu paylaş", false, v -> startActivity(Intent.createChooser(
+                new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, Build.MODEL + " Android " + Build.VERSION.RELEASE + "\n" + report),
+                "Raporu paylaş"))), Ui.lp(this, MP, WC, 12));
+    }
+
+    private boolean closerOn() {
+        String l = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+        return l != null && l.contains(getPackageName() + "/");
     }
 
     private LinearLayout card() {
@@ -125,6 +134,9 @@ public class MainActivity extends Activity {
         if (!has(Manifest.permission.CAMERA)) perm("Kamera izni gerekli: aynadaki seni görmek için", details);
         if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS))
             perm("Bildirim izni gerekli: alarm ekranının açılması için", details);
+        if (!closerOn())
+            perm("Erişilebilirlik izni gerekli: telefonun alarmını senin yerine kapatması için. Listede \"Yüklü uygulamalar\" altında Ayna Alarm'ı aç",
+                    new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         if (!Settings.canDrawOverlays(this))
             perm("Üstte görünme izni gerekli: telefonun alarm ekranının üstüne açılması için",
                     new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, pkg));
