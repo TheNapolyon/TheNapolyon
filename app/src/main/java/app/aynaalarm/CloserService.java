@@ -14,18 +14,35 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.view.accessibility.AccessibilityWindowInfo;
 import java.util.Locale;
 
-/** Telefonun alarmı çalınca onun "Kapat" düğmesine kullanıcı yerine basar. Yalnızca alarm anında çalışır. */
+/** Aynada fotoğraf çekilince telefonun alarmının "Kapat" düğmesine kullanıcı yerine basar. */
 public class CloserService extends AccessibilityService {
     private static CloserService self;
     private final Handler h = new Handler(Looper.getMainLooper());
     private Notification note;
-    private long noteAt, until;
+    private long noteAt, until, markAt, beganAt;
+    private String lastSound = "";
     private boolean saw, noteUsed, closed;
     private int tries, logCap;
     private StringBuilder log = new StringBuilder();
 
     static boolean on() { return self != null; }
-    static boolean closed() { return self != null && self.closed; }
+
+    /** Alarm başladı: bu andan sonra gelen Saat bildirimi çalan alarmındır; rapor da sıfırlanır. */
+    static void mark() {
+        CloserService s = self;
+        if (s == null) return;
+        s.markAt = SystemClock.elapsedRealtime() - 15_000;
+        s.log = new StringBuilder("Alarm: " + new java.util.Date() + "\n");
+        s.lastSound = "";
+    }
+
+    /** Hangi tür seslerin çaldığını (yalnızca tür numarası) rapora yazar. */
+    static void sound(String u) {
+        CloserService s = self;
+        if (s == null || u.equals(s.lastSound) || s.log.length() > 60_000) return;
+        s.lastSound = u;
+        s.log.append(SystemClock.elapsedRealtime() - s.markAt - 15_000).append(" ms ses: ").append(u).append('\n');
+    }
 
     /** Verilen süre boyunca çalan telefon alarmını bulup kapatmayı dener. */
     static void begin(long ms) {
@@ -34,10 +51,10 @@ public class CloserService extends AccessibilityService {
         s.saw = s.noteUsed = s.closed = false;
         s.tries = 0;
         long now = SystemClock.elapsedRealtime();
-        if (now - s.until > 10 * 60_000L || s.log.length() > 40_000) s.log = new StringBuilder(); // aynı alarmın raporu birikir
         s.log.append('\n').append(new java.util.Date()).append('\n');
         s.logCap = s.log.length() + 15_000;
         s.until = now + ms;
+        s.beganAt = now;
         s.h.removeCallbacks(s.step);
         s.h.post(s.step);
     }
@@ -65,10 +82,11 @@ public class CloserService extends AccessibilityService {
             if (b != null) {
                 saw = true;
                 press(b, tries++);
-            } else if (!noteUsed && note != null && noteAt > now - 15_000) {
+            } else if (!noteUsed && note != null && noteAt >= markAt) {
                 PendingIntent p = closeAction(note);
                 if (p != null) try { p.send(); noteUsed = true; log.append("bildirimden kapatildi\n"); } catch (PendingIntent.CanceledException ignored) { }
             } else if ((saw || noteUsed) && !RingService.otherAlarmPlaying(CloserService.this)) closed = true;
+            else if (!saw && !noteUsed && now - beganAt > 4000 && !RingService.otherAlarmPlaying(CloserService.this)) { save("SONUC: telefon alarmi zaten susmus"); return; }
             h.postDelayed(this, 600);
         }
     };

@@ -73,6 +73,7 @@ public class MirrorActivity extends ComponentActivity {
     private ProcessCameraProvider provider;
     private int tick;
     private int left = 10;
+    static volatile boolean visible;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -87,7 +88,6 @@ public class MirrorActivity extends ComponentActivity {
         code = String.valueOf(100000 + rnd.nextInt(900000));
         build();
         h.post(ticker);
-        Briefing.prepare(this);
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
         else startCamera();
@@ -254,8 +254,11 @@ public class MirrorActivity extends ComponentActivity {
 
     private void success(Bitmap photo) {
         done = true;
-        if (!test) RingService.finish(this);
-        h.postDelayed(() -> { if (!isFinishing() && !isDestroyed()) afterPhoto(); }, 1500);
+        if (!test) {
+            RingService.finish(this);
+            CloserService.begin(25_000);
+            h.postDelayed(this::revealLeftover, 2500);
+        }
         if (provider != null) provider.unbindAll();
         brightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
         root.removeAllViews();
@@ -267,14 +270,16 @@ public class MirrorActivity extends ComponentActivity {
         iv.setContentDescription("Aynadaki fotoğrafın");
         if (photo != null) iv.setImageBitmap(photo);
         root.addView(iv, new LinearLayout.LayoutParams(MP, 0, 1));
-        if (Briefing.enabled(this)) root.addView(Ui.text(this, Briefing.text(this, false), 17, Ui.TEXT), Ui.lp(this, MP, WC, 12));
         root.addView(Ui.button(this, "Kapat", true, v -> { finish(); }), Ui.lp(this, MP, WC, 16));
     }
 
-    /** Telefonun alarmı baştan kapatılamadıysa: fotoğraftan sonra aradan çekilip onu da kapattırır. */
-    private void afterPhoto() {
-        if (!test && RingService.otherAlarmPlaying(this)) { CloserService.begin(20_000); finish(); }
+    /** Telefonun alarmı bildirimden kapanmadıysa: aradan çekil ki ekranındaki "Kapat" düğmesine basılabilsin. */
+    private void revealLeftover() {
+        if (!isFinishing() && !isDestroyed() && RingService.otherAlarmPlaying(this)) finish();
     }
+
+    @Override protected void onStart() { super.onStart(); visible = true; }
+    @Override protected void onStop() { visible = false; super.onStop(); }
 
     /** Ayna ya da kamera kullanılamıyorsa: arka arkaya 10 çarpma sorusu. Ses bu sırada çalmaya devam eder. */
     private void questions() {

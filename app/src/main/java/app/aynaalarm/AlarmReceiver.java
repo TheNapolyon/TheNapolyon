@@ -6,11 +6,6 @@ import android.content.Intent;
 
 public class AlarmReceiver extends BroadcastReceiver {
     @Override public void onReceive(Context c, Intent i) {
-        if (Alarms.PREP.equals(i.getAction())) {
-            PendingResult p = goAsync();
-            Briefing.prepare(c, p::finish);
-            return;
-        }
         if (Alarms.FIRE.equals(i.getAction())) {
             if (i.hasExtra("t") && Alarms.enabled(c)) RingService.start(c, true);
         } else {

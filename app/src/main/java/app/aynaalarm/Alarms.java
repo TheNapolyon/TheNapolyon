@@ -10,8 +10,7 @@ import org.json.JSONException;
 
 /** Telefonun saat uygulamasında kurulu sıradaki alarmı izler, aynı ana kendi tetiğini kurar. */
 final class Alarms {
-    static final String FIRE = "app.aynaalarm.FIRE", PREP = "app.aynaalarm.PREP";
-    private static final long PREP_MS = 20 * 60_000L; // hava durumu alarmdan 20 dakika önce alınır
+    static final String FIRE = "app.aynaalarm.FIRE";
 
     static SharedPreferences prefs(Context c) {
         return c.createDeviceProtectedStorageContext().getSharedPreferences("alarms", Context.MODE_PRIVATE);
@@ -38,10 +37,8 @@ final class Alarms {
         return !s.equals("app.aynaalarm") && (s.contains("clock") || s.contains("alarm"));
     }
 
-    private static PendingIntent fire(Context c, long t) { return pending(c, t, FIRE); }
-
-    private static PendingIntent pending(Context c, long t, String action) {
-        return PendingIntent.getBroadcast(c, (int) (t / 1000), new Intent(c, AlarmReceiver.class).setAction(action).putExtra("t", t),
+    private static PendingIntent fire(Context c, long t) {
+        return PendingIntent.getBroadcast(c, (int) (t / 1000), new Intent(c, AlarmReceiver.class).setAction(FIRE).putExtra("t", t),
                 PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
     }
 
@@ -52,15 +49,11 @@ final class Alarms {
         if (!enabled(c) || next == skipped(c)) next = 0;
         // Alarm çalarken "sıradaki alarm değişti" haberi de gelir; o an çalması gereken tetiği iptal etme
         boolean due = enabled(c) && old != 0 && now >= old - 3000 && now < old + 60_000;
-        if (old != 0 && old != next) {
-            am.cancel(pending(c, old, PREP));
-            if (!due) am.cancel(fire(c, old));
-        }
+        if (old != 0 && old != next && !due) am.cancel(fire(c, old));
         if (next > now) {
             try {
                 am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, fire(c, next));
                 prefs(c).edit().putLong("armed", next).commit();
-                if (next - PREP_MS > now) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next - PREP_MS, pending(c, next, PREP));
             } catch (SecurityException ignored) { } // Android 12: izin ana ekranda istenir
         } else if (!due) prefs(c).edit().putLong("armed", 0).commit();
     }

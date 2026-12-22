@@ -4,7 +4,6 @@ import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlarmManager;
-import android.app.AlertDialog;
 import android.app.NotificationManager;
 import android.content.BroadcastReceiver;
 import android.content.Context;
@@ -17,8 +16,6 @@ import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.AlarmClock;
 import android.provider.Settings;
-import android.speech.tts.TextToSpeech;
-import android.speech.tts.Voice;
 import android.text.format.DateUtils;
 import android.view.Gravity;
 import android.view.ViewGroup;
@@ -52,8 +49,6 @@ public class MainActivity extends Activity {
         List<String> ask = new ArrayList<>();
         if (!has(Manifest.permission.CAMERA)) ask.add(Manifest.permission.CAMERA);
         if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS)) ask.add(Manifest.permission.POST_NOTIFICATIONS);
-        if (!has(Manifest.permission.ACCESS_COARSE_LOCATION)) ask.add(Manifest.permission.ACCESS_COARSE_LOCATION);
-        if (!has(Manifest.permission.READ_CALENDAR)) ask.add(Manifest.permission.READ_CALENDAR);
         if (b == null && !ask.isEmpty()) requestPermissions(ask.toArray(new String[0]), 1);
     }
 
@@ -65,21 +60,19 @@ public class MainActivity extends Activity {
         }
         registerReceiver(changed, new IntentFilter(AlarmManager.ACTION_NEXT_ALARM_CLOCK_CHANGED));
         Alarms.sync(this);
-        Briefing.prepare(this);
         draw();
     }
 
-    @Override protected void onPause() { if (Alarms.ringingSince(this) == 0) Briefing.stop(); unregisterReceiver(changed); super.onPause(); }
-    @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) { Briefing.prepare(this); draw(); }
+    @Override protected void onPause() { unregisterReceiver(changed); super.onPause(); }
+    @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) { draw(); }
     private boolean has(String p) { return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
 
     private void draw() {
         root.removeAllViews();
         root.addView(Ui.text(this, "Ayna Alarm", 30, Ui.TEXT));
-        root.addView(Ui.text(this, "Telefonunun alarmı çalınca onu kapatır, yerine geçer. Buradan alarm kurman gerekmez.", 16, Ui.DIM), Ui.lp(this, MP, WC, 4));
+        root.addView(Ui.text(this, "Telefonunun alarmı kendi sesiyle çalar. Aynada fotoğrafın çekilmeden susmaz.", 16, Ui.DIM), Ui.lp(this, MP, WC, 4));
         permissions();
         root.addView(card(), Ui.lp(this, MP, WC, 16));
-        root.addView(briefCard(), Ui.lp(this, MP, WC, 14));
         root.addView(Ui.button(this, "Telefonun alarmlarını aç", true, v -> {
             try { startActivity(new Intent(AlarmClock.ACTION_SHOW_ALARMS)); } catch (RuntimeException ignored) { }
         }), Ui.lp(this, MP, WC, 20));
@@ -134,100 +127,6 @@ public class MainActivity extends Activity {
         return c;
     }
 
-    private LinearLayout briefCard() {
-        LinearLayout c = Ui.column(this);
-        int p = Ui.dp(this, 18);
-        c.setPadding(p, p, p, p);
-        c.setBackground(Ui.round(this, Ui.CARD, 20));
-        boolean on = Briefing.enabled(this), tr = Briefing.tr(this);
-        c.addView(toggle("Sesli günaydın", "brief", on));
-        if (!on) return c;
-        c.addView(Ui.text(this, "Alarmın en başında saati, havayı ve takvimini okur. Bitince alarm tam sesle çalar.", 15, Ui.DIM));
-        LinearLayout lang = new LinearLayout(this);
-        for (String l : new String[]{"tr", "en"}) {
-            boolean sel = l.equals("tr") == tr;
-            TextView t = Ui.text(this, l.equals("tr") ? "Türkçe" : "English", 16, sel ? Ui.BG : Ui.TEXT);
-            t.setGravity(Gravity.CENTER);
-            t.setBackground(Ui.round(this, sel ? Ui.AMBER : 0xFF2A3344, 14));
-            t.setOnClickListener(v -> { Alarms.prefs(this).edit().putString("lang", l).commit(); Briefing.stop(); draw(); });
-            LinearLayout.LayoutParams q = new LinearLayout.LayoutParams(0, Ui.dp(this, 50), 1);
-            if (l.equals("en")) q.leftMargin = Ui.dp(this, 8);
-            lang.addView(t, q);
-        }
-        c.addView(lang, Ui.lp(this, MP, WC, 10));
-        c.addView(toggle("Arkada kısık melodi", "music", Briefing.musicOn(this)), Ui.lp(this, MP, WC, 6));
-        c.addView(small("Şimdi dinle", v -> Briefing.speak(this, Briefing.text(this, true))), Ui.lp(this, MP, WC, 6));
-        c.addView(small("Sesi seç", v -> pickVoice()), Ui.lp(this, MP, WC, 8));
-        c.addView(small("Telefona yeni ses indir", v -> {
-            try { startActivity(new Intent("com.android.settings.TTS_SETTINGS")); }
-            catch (RuntimeException e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
-        }), Ui.lp(this, MP, WC, 8));
-        return c;
-    }
-
-    private TextView small(String s, android.view.View.OnClickListener l) {
-        TextView t = Ui.button(this, s, false, l);
-        t.setTextSize(16);
-        t.setBackground(Ui.round(this, 0xFF2A3344, 14));
-        return t;
-    }
-
-    private LinearLayout toggle(String s, String key, boolean on) {
-        LinearLayout r = new LinearLayout(this);
-        r.setGravity(Gravity.CENTER_VERTICAL);
-        r.addView(Ui.text(this, s, 17, Ui.TEXT), new LinearLayout.LayoutParams(0, WC, 1));
-        Switch w = new Switch(this);
-        w.setChecked(on);
-        w.setContentDescription(s);
-        w.setMinHeight(Ui.dp(this, 48));
-        w.setOnCheckedChangeListener((v, x) -> { Alarms.prefs(this).edit().putBoolean(key, x).commit(); Briefing.stop(); root.post(this::draw); });
-        r.addView(w);
-        return r;
-    }
-
-    /** Samsung ve Google motorlarındaki, seçili dilde yüklü sesleri listeler; dokununca örnek okur. */
-    private void pickVoice() {
-        List<String> engines = new ArrayList<>();
-        for (String e : new String[]{Briefing.SAMSUNG, Briefing.GOOGLE}) if (Briefing.installed(this, e)) engines.add(e);
-        collect(engines, 0, new ArrayList<>(), new ArrayList<>());
-    }
-
-    private void collect(List<String> engines, int i, List<String> names, List<String[]> values) {
-        if (isFinishing() || isDestroyed()) return;
-        boolean tr = Briefing.tr(this);
-        if (i >= engines.size()) { showVoices(tr, names, values); return; }
-        String e = engines.get(i);
-        TextToSpeech[] box = new TextToSpeech[1];
-        box[0] = new TextToSpeech(getApplicationContext(), st -> root.post(() -> {
-            if (st == TextToSpeech.SUCCESS) {
-                int n = 0;
-                for (Voice v : Briefing.voices(box[0], tr)) {
-                    String place = tr ? "" : " (" + v.getLocale().getCountry() + ")";
-                    names.add((e.equals(Briefing.SAMSUNG) ? "Samsung sesi " : "Google sesi ") + ++n + place);
-                    values.add(new String[]{e, v.getName()});
-                }
-            }
-            box[0].shutdown();
-            collect(engines, i + 1, names, values);
-        }), e);
-    }
-
-    private void showVoices(boolean tr, List<String> names, List<String[]> values) {
-        String k = tr ? "tr" : "en";
-        AlertDialog.Builder b = new AlertDialog.Builder(this).setTitle(tr ? "Türkçe ses" : "İngilizce ses");
-        if (names.isEmpty()) {
-            b.setMessage("Bu dilde yüklü ses bulunamadı. \"Telefona yeni ses indir\" ile Samsung sesini indirebilirsin.").setPositiveButton("Tamam", null).show();
-            return;
-        }
-        String cur = Alarms.prefs(this).getString("voice_" + k, "");
-        int sel = -1;
-        for (int i = 0; i < values.size(); i++) if (values.get(i)[1].equals(cur)) sel = i;
-        b.setSingleChoiceItems(names.toArray(new String[0]), sel, (d, i) -> {
-            Alarms.prefs(this).edit().putString("engine_" + k, values.get(i)[0]).putString("voice_" + k, values.get(i)[1]).commit();
-            Briefing.speak(this, tr ? "Günaydın. Sesim böyle, beğendin mi?" : "Good morning. This is how I sound.");
-        }).setPositiveButton("Tamam", (d, i) -> Briefing.stop()).show();
-    }
-
     @SuppressLint("BatteryLife")
     private void permissions() {
         Uri pkg = Uri.parse("package:" + getPackageName());
@@ -235,10 +134,8 @@ public class MainActivity extends Activity {
         if (!has(Manifest.permission.CAMERA)) perm("Kamera izni gerekli: aynadaki seni görmek için", details);
         if (Build.VERSION.SDK_INT >= 33 && !has(Manifest.permission.POST_NOTIFICATIONS))
             perm("Bildirim izni gerekli: alarm ekranının açılması için", details);
-        if (Briefing.enabled(this) && !has(Manifest.permission.ACCESS_COARSE_LOCATION)) perm("Konum izni gerekli: hava durumunu okuması için", details);
-        if (Briefing.enabled(this) && !has(Manifest.permission.READ_CALENDAR)) perm("Takvim izni gerekli: günün işlerini okuması için", details);
         if (!closerOn())
-            perm("Erişilebilirlik izni gerekli: telefonun alarmını senin yerine kapatması için. Listede \"Yüklü uygulamalar\" altında Ayna Alarm'ı aç",
+            perm("Erişilebilirlik izni gerekli: fotoğraftan sonra telefonun alarmını kapatması için. Listede \"Yüklü uygulamalar\" altında Ayna Alarm'ı aç",
                     new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
         if (!Settings.canDrawOverlays(this))
             perm("Üstte görünme izni gerekli: telefonun alarm ekranının üstüne açılması için",

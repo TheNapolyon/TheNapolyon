@@ -25,8 +25,8 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 
 /**
- * Önce telefonun alarmını kapattırır, bilgilendirmeyi okur, sonra görev tamamlanana kadar kendisi çalar.
- * Kapatılamazsa iki ses karışmasın diye o susana kadar sessiz bekler. Ses kısılırsa yeniden açar.
+ * Telefonun alarmına (Bixby dahil) dokunmaz, üstüne ayna ekranını açar.
+ * O alarm fotoğraftan önce susarsa ya da kapatılırsa yerine kendi alarmını çalar.
  */
 public class RingService extends Service {
     private final Handler h = new Handler(Looper.getMainLooper());
@@ -35,9 +35,10 @@ public class RingService extends Service {
     private AudioManager audio;
     private PowerManager.WakeLock wake;
     private int oldVolume = -1;
-    private static final long CLOSE_MS = 9000;
+    private static final long OPEN_MS = 2500; // önce Samsung'un ekranı gelsin, ayna onun üstüne açılsın
     private static volatile boolean ours; // kendi sesimiz çalıyor mu
-    private boolean running, loud, opened, played;
+    private boolean running, loud;
+    private int opens, volume = -1;
     private long startedAt;
     private int quiet;
     static final long MAX_MS = 45 * 60_000L;
@@ -65,11 +66,9 @@ public class RingService extends Service {
             wake.acquire(60 * 60_000L);
             audio = getSystemService(AudioManager.class);
             startedAt = SystemClock.elapsedRealtime();
-            Briefing.stop();
-            Briefing.prepare(this);
-            CloserService.begin(CLOSE_MS);
+            CloserService.mark();
             h.post(loop);
-        } else if (again) CloserService.begin(20_000); // çalarken ikinci bir telefon alarmı geldi
+        } else if (again) { startedAt = SystemClock.elapsedRealtime(); opens = 0; } // ikinci alarmın ekranı da örtülsün
         return START_STICKY;
     }
 
@@ -99,7 +98,6 @@ public class RingService extends Service {
 
     /** Başka uygulamanın kilit ekranı üstüne açılabilmesi için "üstte görünme" izni gerekir. */
     private void openMirror() {
-        opened = true;
         NotificationManager nm = getSystemService(NotificationManager.class);
         NotificationChannel ch = new NotificationChannel("ring_full", "Ayna ekranı", NotificationManager.IMPORTANCE_HIGH);
         ch.setSound(null, null);
@@ -110,12 +108,18 @@ public class RingService extends Service {
         catch (RuntimeException ignored) { }
     }
 
-    /** Bizimki dışında alarm sesi çalan var mı? */
+    /** Bizimki dışında alarm sesi (ya da Bixby gibi bir asistanın konuşması) çalıyor mu? */
     static boolean otherAlarmPlaying(Context c) {
-        int count = 0;
-        for (AudioPlaybackConfiguration p : c.getSystemService(AudioManager.class).getActivePlaybackConfigurations())
-            if (p.getAudioAttributes().getUsage() == AudioAttributes.USAGE_ALARM) count++;
-        return count > (ours ? 1 : 0);
+        int alarm = 0, voice = 0;
+        StringBuilder u = new StringBuilder();
+        for (AudioPlaybackConfiguration p : c.getSystemService(AudioManager.class).getActivePlaybackConfigurations()) {
+            int x = p.getAudioAttributes().getUsage();
+            u.append(x).append(' ');
+            if (x == AudioAttributes.USAGE_ALARM) alarm++;
+            else if (x == AudioAttributes.USAGE_ASSISTANT || x == AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY) voice++;
+        }
+        CloserService.sound(u.toString());
+        return voice > 0 || alarm > (ours ? 1 : 0);
     }
 
     private void play() {
@@ -141,23 +145,23 @@ public class RingService extends Service {
     private final Runnable loop = new Runnable() {
         @Override public void run() {
             if (System.currentTimeMillis() - Alarms.ringingSince(RingService.this) > MAX_MS) { finish(RingService.this); return; }
-            // Ayna ekranı telefonun alarm ekranını örtmesin diye önce onun kapanması beklenir
-            boolean waited = SystemClock.elapsedRealtime() - startedAt > CLOSE_MS;
-            if (!opened && (!CloserService.on() || CloserService.closed() || waited)) openMirror();
+            // Samsung'un ekranı sonradan üste çıkarsa ayna ekranı iki kez daha öne alınır
+            long t = SystemClock.elapsedRealtime() - startedAt;
+            if (opens == 0 && t > OPEN_MS || opens > 0 && opens < 3 && t > OPEN_MS + opens * 4000 && !MirrorActivity.visible) { opens++; openMirror(); }
             if (!loud) {
-                // Alarm melodisinin döngü arasındaki kısa boşlukları "kapatıldı" sanma
+                int v = audio.getStreamVolume(AudioManager.STREAM_ALARM);
+                if (oldVolume < 0) oldVolume = v;
+                if (v >= volume) volume = v;
+                else try { audio.setStreamVolume(AudioManager.STREAM_ALARM, volume, 0); } catch (SecurityException ignored) { } // kısılmasın
+                // Müzikle konuşma arasındaki boşlukları "sustu" sanmamak için 5 saniye beklenir
                 quiet = otherAlarmPlaying(RingService.this) ? 0 : quiet + 1;
-                if (quiet < 6 && !(CloserService.closed() && quiet > 0)) { h.postDelayed(this, 500); return; }
+                if (quiet < 10) { h.postDelayed(this, 500); return; }
                 loud = true;
-                oldVolume = audio.getStreamVolume(AudioManager.STREAM_ALARM);
-                if (Briefing.enabled(RingService.this)) Briefing.speak(RingService.this, Briefing.text(RingService.this, true));
+                play();
             }
             try {
                 audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0);
             } catch (SecurityException ignored) { }
-            // Önce kısık melodiyle bilgilendirme okunur; biter bitmez alarm tam sesle başlar
-            if (Briefing.active()) { h.postDelayed(this, 400); return; }
-            if (!played) { played = true; play(); }
             if (tone != null) tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 700);
             Vibrator v = getSystemService(Vibrator.class);
             if (v != null) v.vibrate(VibrationEffect.createOneShot(500, VibrationEffect.DEFAULT_AMPLITUDE),
@@ -169,7 +173,6 @@ public class RingService extends Service {
     @Override public void onDestroy() {
         h.removeCallbacks(loop);
         getSystemService(NotificationManager.class).cancel(2);
-        Briefing.stop();
         if (player != null) { player.stop(); player.release(); }
         ours = false;
         if (tone != null) tone.release();
