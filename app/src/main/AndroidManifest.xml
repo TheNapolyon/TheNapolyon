@@ -12,6 +12,13 @@
     <uses-permission android:name="android.permission.VIBRATE"/>
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS"/>
+    <uses-permission android:name="com.android.alarm.permission.SET_ALARM"/>
+    <queries>
+        <package android:name="com.sec.android.app.clockpackage"/>
+        <package android:name="com.google.android.deskclock"/>
+        <intent><action android:name="android.intent.action.SHOW_ALARMS"/></intent>
+        <intent><action android:name="android.intent.action.SET_ALARM"/></intent>
+    </queries>
     <uses-feature android:name="android.hardware.camera" android:required="false"/>
     <application android:label="Ayna Alarm" android:icon="@drawable/ic_app" android:theme="@style/T"
         android:allowBackup="false">

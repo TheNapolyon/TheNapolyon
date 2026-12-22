@@ -5,6 +5,7 @@ import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.NotificationManager;
+import android.app.TimePickerDialog;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -23,8 +24,10 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
 import android.widget.TextView;
+import android.widget.Toast;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Calendar;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
@@ -73,9 +76,8 @@ public class MainActivity extends Activity {
         root.addView(Ui.text(this, "Telefonunun alarmı kendi sesiyle çalar. Aynada fotoğrafın çekilmeden susmaz.", 16, Ui.DIM), Ui.lp(this, MP, WC, 4));
         permissions();
         root.addView(card(), Ui.lp(this, MP, WC, 16));
-        root.addView(Ui.button(this, "Telefonun alarmlarını aç", true, v -> {
-            try { startActivity(new Intent(AlarmClock.ACTION_SHOW_ALARMS)); } catch (RuntimeException ignored) { }
-        }), Ui.lp(this, MP, WC, 20));
+        root.addView(Ui.button(this, "Yeni alarm kur", true, v -> newAlarm()), Ui.lp(this, MP, WC, 20));
+        root.addView(Ui.button(this, "Telefonun alarmlarını aç", false, v -> openClock()), Ui.lp(this, MP, WC, 12));
         root.addView(Ui.button(this, "Aynayı şimdi dene (ses çalmaz)", false,
                 v -> startActivity(new Intent(this, MirrorActivity.class).putExtra("test", true))), Ui.lp(this, MP, WC, 12));
         String report = Alarms.prefs(this).getString("report", null);
@@ -87,6 +89,31 @@ public class MainActivity extends Activity {
     private boolean closerOn() {
         String l = Settings.Secure.getString(getContentResolver(), Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
         return l != null && l.contains(getPackageName() + "/");
+    }
+
+    private boolean go(Intent i) {
+        if (i == null) return false;
+        try { startActivity(i); return true; } catch (RuntimeException e) { return false; }
+    }
+
+    /** Önce Saat uygulamasının kendisi, olmazsa Android'in genel alarm ekranı. */
+    private void openClock() {
+        for (String p : new String[]{"com.sec.android.app.clockpackage", "com.google.android.deskclock"})
+            if (go(getPackageManager().getLaunchIntentForPackage(p))) return;
+        if (!go(new Intent(AlarmClock.ACTION_SHOW_ALARMS)))
+            Toast.makeText(this, "Saat uygulaması açılamadı. Uygulamalar ekranından Saat'i aç.", Toast.LENGTH_LONG).show();
+    }
+
+    /** Alarm telefonun Saat uygulamasına kurulur; gün ve Bixby sesi orada seçilir. */
+    private void newAlarm() {
+        Calendar n = Calendar.getInstance();
+        new TimePickerDialog(this, (v, h, m) -> {
+            Intent i = new Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, h)
+                    .putExtra(AlarmClock.EXTRA_MINUTES, m).putExtra(AlarmClock.EXTRA_SKIP_UI, false);
+            if (go(new Intent(i).setPackage("com.sec.android.app.clockpackage")) || go(i))
+                Toast.makeText(this, "Kaydet düğmesi görünürse ona bas", Toast.LENGTH_LONG).show();
+            else openClock();
+        }, n.get(Calendar.HOUR_OF_DAY), n.get(Calendar.MINUTE), true).show();
     }
 
     private LinearLayout card() {
