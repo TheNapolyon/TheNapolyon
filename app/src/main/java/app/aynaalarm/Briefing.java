@@ -31,7 +31,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.TimeZone;
 
-/** Alarm susunca saati, havayı ve takvimi sesli okur. */
+/** Alarmın başında saati, havayı ve takvimi sesli okur. */
 final class Briefing {
     static final String SAMSUNG = "com.samsung.SMT", GOOGLE = "com.google.android.tts";
     private static final AudioAttributes ALARM = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_ALARM)
@@ -39,6 +39,7 @@ final class Briefing {
     private static final Handler h = new Handler(Looper.getMainLooper());
     private static TextToSpeech tts;
     private static MediaPlayer music;
+    private static boolean active;
     private static int turn; // eski istekler yeni konuşmaya karışmasın
 
     static boolean tr(Context c) { return "tr".equals(Alarms.prefs(c).getString("lang", "tr")); }
@@ -49,9 +50,11 @@ final class Briefing {
     // ---- Hava ----
 
     /** Konumu ve havayı önceden alır; böylece fotoğraf çekilince bekletmez. */
-    static void prepare(Context ctx) {
+    static void prepare(Context ctx) { prepare(ctx, () -> { }); }
+
+    static void prepare(Context ctx, Runnable done) {
         Context c = ctx.getApplicationContext();
-        if (!enabled(c)) return;
+        if (!enabled(c)) { done.run(); return; }
         SharedPreferences p = Alarms.prefs(c);
         if (has(c, Manifest.permission.ACCESS_COARSE_LOCATION)) try {
             LocationManager lm = c.getSystemService(LocationManager.class);
@@ -62,9 +65,9 @@ final class Briefing {
             }
             if (best != null) store(p, best);
             else if (android.os.Build.VERSION.SDK_INT >= 30 && lm.isProviderEnabled(LocationManager.NETWORK_PROVIDER))
-                lm.getCurrentLocation(LocationManager.NETWORK_PROVIDER, null, c.getMainExecutor(), l -> { if (l != null) { store(p, l); fetch(p); } });
+                lm.getCurrentLocation(LocationManager.NETWORK_PROVIDER, null, c.getMainExecutor(), l -> { if (l != null) { store(p, l); fetch(p, () -> { }); } });
         } catch (RuntimeException ignored) { }
-        fetch(p);
+        fetch(p, done);
     }
 
     /** Yaklaşık 1 km'ye yuvarlanır; hava için yeterli. */
@@ -72,15 +75,15 @@ final class Briefing {
         p.edit().putString("loc", String.format(Locale.ROOT, "latitude=%.2f&longitude=%.2f", l.getLatitude(), l.getLongitude())).apply();
     }
 
-    private static void fetch(SharedPreferences p) {
+    private static void fetch(SharedPreferences p, Runnable done) {
         String loc = p.getString("loc", null);
-        if (loc == null || Math.abs(System.currentTimeMillis() - p.getLong("wAt", 0)) < 20 * 60_000L) return;
+        if (loc == null || Math.abs(System.currentTimeMillis() - p.getLong("wAt", 0)) < 15 * 60_000L) { done.run(); return; }
         new Thread(() -> {
             HttpURLConnection u = null;
             try {
                 u = (HttpURLConnection) new URL("https://api.open-meteo.com/v1/forecast?" + loc + "&current=temperature_2m"
                         + "&daily=weather_code,temperature_2m_max,temperature_2m_min,precipitation_probability_max&forecast_days=1&timezone=auto").openConnection();
-                u.setConnectTimeout(8000); u.setReadTimeout(8000);
+                u.setConnectTimeout(4000); u.setReadTimeout(4000);
                 InputStream in = u.getInputStream();
                 ByteArrayOutputStream o = new ByteArrayOutputStream();
                 byte[] b = new byte[4096];
@@ -88,7 +91,7 @@ final class Briefing {
                 String s = o.toString("UTF-8");
                 parse(s); // bozuk yanıtı saklama
                 p.edit().putString("w", s).putLong("wAt", System.currentTimeMillis()).commit();
-            } catch (Exception ignored) { } finally { if (u != null) u.disconnect(); }
+            } catch (Exception ignored) { } finally { if (u != null) u.disconnect(); done.run(); }
         }).start();
     }
 
@@ -175,6 +178,7 @@ final class Briefing {
     static void speak(Context ctx, String s) {
         Context c = ctx.getApplicationContext();
         stop();
+        active = true;
         int my = turn;
         boolean tr = tr(c);
         SharedPreferences p = Alarms.prefs(c);
@@ -236,8 +240,12 @@ final class Briefing {
         } catch (Exception e) { m.release(); }
     }
 
+    /** Bilgilendirme sürüyor mu? Konuşma motoru yanıt vermezse en geç 15 saniyede biter. */
+    static boolean active() { return active; }
+
     static void stop() {
         turn++;
+        active = false;
         if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
         if (music != null) { music.release(); music = null; }
     }

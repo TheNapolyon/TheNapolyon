@@ -69,7 +69,7 @@ public class MainActivity extends Activity {
         draw();
     }
 
-    @Override protected void onPause() { Briefing.stop(); unregisterReceiver(changed); super.onPause(); }
+    @Override protected void onPause() { if (Alarms.ringingSince(this) == 0) Briefing.stop(); unregisterReceiver(changed); super.onPause(); }
     @Override public void onRequestPermissionsResult(int r, String[] p, int[] g) { Briefing.prepare(this); draw(); }
     private boolean has(String p) { return checkSelfPermission(p) == PackageManager.PERMISSION_GRANTED; }
 
@@ -142,7 +142,7 @@ public class MainActivity extends Activity {
         boolean on = Briefing.enabled(this), tr = Briefing.tr(this);
         c.addView(toggle("Sesli günaydın", "brief", on));
         if (!on) return c;
-        c.addView(Ui.text(this, "Fotoğraftan sonra saati, havayı ve takvimini okur.", 15, Ui.DIM));
+        c.addView(Ui.text(this, "Alarmın en başında saati, havayı ve takvimini okur. Bitince alarm tam sesle çalar.", 15, Ui.DIM));
         LinearLayout lang = new LinearLayout(this);
         for (String l : new String[]{"tr", "en"}) {
             boolean sel = l.equals("tr") == tr;

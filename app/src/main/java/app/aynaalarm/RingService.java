@@ -25,7 +25,7 @@ import android.os.VibrationEffect;
 import android.os.Vibrator;
 
 /**
- * Önce telefonun alarmını kapattırır, sonra görev tamamlanana kadar kendisi çalar.
+ * Önce telefonun alarmını kapattırır, bilgilendirmeyi okur, sonra görev tamamlanana kadar kendisi çalar.
  * Kapatılamazsa iki ses karışmasın diye o susana kadar sessiz bekler. Ses kısılırsa yeniden açar.
  */
 public class RingService extends Service {
@@ -37,7 +37,7 @@ public class RingService extends Service {
     private int oldVolume = -1;
     private static final long CLOSE_MS = 9000;
     private static volatile boolean ours; // kendi sesimiz çalıyor mu
-    private boolean running, loud, opened;
+    private boolean running, loud, opened, played;
     private long startedAt;
     private int quiet;
     static final long MAX_MS = 45 * 60_000L;
@@ -150,11 +150,14 @@ public class RingService extends Service {
                 if (quiet < 6 && !(CloserService.closed() && quiet > 0)) { h.postDelayed(this, 500); return; }
                 loud = true;
                 oldVolume = audio.getStreamVolume(AudioManager.STREAM_ALARM);
-                play();
+                if (Briefing.enabled(RingService.this)) Briefing.speak(RingService.this, Briefing.text(RingService.this, true));
             }
             try {
                 audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0);
             } catch (SecurityException ignored) { }
+            // Önce kısık melodiyle bilgilendirme okunur; biter bitmez alarm tam sesle başlar
+            if (Briefing.active()) { h.postDelayed(this, 400); return; }
+            if (!played) { played = true; play(); }
             if (tone != null) tone.startTone(ToneGenerator.TONE_CDMA_ALERT_CALL_GUARD, 700);
             Vibrator v = getSystemService(Vibrator.class);
             if (v != null) v.vibrate(VibrationEffect.createOneShot(500, VibrationEffect.DEFAULT_AMPLITUDE),
@@ -166,6 +169,7 @@ public class RingService extends Service {
     @Override public void onDestroy() {
         h.removeCallbacks(loop);
         getSystemService(NotificationManager.class).cancel(2);
+        Briefing.stop();
         if (player != null) { player.stop(); player.release(); }
         ours = false;
         if (tone != null) tone.release();
