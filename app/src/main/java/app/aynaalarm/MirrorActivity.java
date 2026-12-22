@@ -1,6 +1,7 @@
 package app.aynaalarm;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
@@ -73,6 +74,8 @@ public class MirrorActivity extends ComponentActivity {
     private ProcessCameraProvider provider;
     private int tick;
     private int left = 10;
+    private TextView brief;
+    private volatile boolean closedByUser;
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
@@ -82,11 +85,12 @@ public class MirrorActivity extends ComponentActivity {
         setTurnScreenOn(true);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
-            @Override public void handleOnBackPressed() { if (test || done) finish(); }
+            @Override public void handleOnBackPressed() { if (test || done) { Briefing.stop(); finish(); } }
         });
         code = String.valueOf(100000 + rnd.nextInt(900000));
         build();
         h.post(ticker);
+        Briefing.prepare(this);
         if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(new String[]{Manifest.permission.CAMERA}, 1);
         else startCamera();
@@ -253,7 +257,8 @@ public class MirrorActivity extends ComponentActivity {
 
     private void success(Bitmap photo) {
         done = true;
-        if (!test) { RingService.finish(this); h.postDelayed(this::closeLeftover, 1500); }
+        if (!test) RingService.finish(this);
+        h.postDelayed(() -> { if (!isFinishing() && !isDestroyed()) afterPhoto(); }, 1500);
         if (provider != null) provider.unbindAll();
         brightness(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE);
         root.removeAllViews();
@@ -265,14 +270,23 @@ public class MirrorActivity extends ComponentActivity {
         iv.setContentDescription("Aynadaki fotoğrafın");
         if (photo != null) iv.setImageBitmap(photo);
         root.addView(iv, new LinearLayout.LayoutParams(MP, 0, 1));
-        root.addView(Ui.button(this, "Kapat", true, v -> finish()), Ui.lp(this, MP, WC, 16));
+        brief = Ui.text(this, "", 17, Ui.TEXT);
+        root.addView(brief, Ui.lp(this, MP, WC, 12));
+        root.addView(Ui.button(this, "Kapat", true, v -> { closedByUser = true; Briefing.stop(); finish(); }), Ui.lp(this, MP, WC, 16));
     }
 
     /** Telefonun alarmı baştan kapatılamadıysa: fotoğraftan sonra aradan çekilip onu da kapattırır. */
-    private void closeLeftover() {
-        if (isFinishing() || !RingService.otherAlarmPlaying(this)) return;
-        CloserService.begin(20_000);
-        finish();
+    private void afterPhoto() {
+        Context app = getApplicationContext();
+        boolean leftover = !test && RingService.otherAlarmPlaying(this);
+        if (Briefing.enabled(this)) {
+            brief.setText(Briefing.text(this, false));
+            // Kalan alarm varsa önce onun susması beklenir
+            new Handler(Looper.getMainLooper()).postDelayed(() -> {
+                if (Alarms.ringingSince(app) == 0 && !closedByUser) Briefing.speak(app, Briefing.text(app, true));
+            }, leftover ? 6000 : 0);
+        }
+        if (leftover) { CloserService.begin(20_000); finish(); }
     }
 
     /** Ayna ya da kamera kullanılamıyorsa: arka arkaya 10 çarpma sorusu. Ses bu sırada çalmaya devam eder. */

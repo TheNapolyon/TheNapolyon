@@ -65,6 +65,8 @@ public class RingService extends Service {
             wake.acquire(60 * 60_000L);
             audio = getSystemService(AudioManager.class);
             startedAt = SystemClock.elapsedRealtime();
+            Briefing.stop();
+            Briefing.prepare(this);
             CloserService.begin(CLOSE_MS);
             h.post(loop);
         } else if (again) CloserService.begin(20_000); // çalarken ikinci bir telefon alarmı geldi
