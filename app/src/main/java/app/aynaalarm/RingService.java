@@ -40,7 +40,8 @@ public class RingService extends Service {
     static final long MAX_MS = 45 * 60_000L;
 
     static void start(Context c) {
-        if (Alarms.ringingSince(c) == 0) Alarms.setRinging(c, System.currentTimeMillis());
+        long now = System.currentTimeMillis();
+        if (Math.abs(now - Alarms.ringingSince(c)) > MAX_MS) Alarms.setRinging(c, now); // yok ya da yarım kalmış eski kayıt
         c.startForegroundService(new Intent(c, RingService.class));
     }
 
