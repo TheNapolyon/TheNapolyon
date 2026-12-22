@@ -10,6 +10,7 @@ import android.content.Intent;
 import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.media.MediaPlayer;
 import android.media.RingtoneManager;
 import android.media.ToneGenerator;
@@ -21,8 +22,12 @@ import android.os.Looper;
 import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.Settings;
 
-/** Görev tamamlanana kadar çalar; ses kısılırsa yeniden açar. */
+/**
+ * Telefonun alarmı çalarken sessiz bekler; o alarm kapatılınca (ya da hiç ses yoksa)
+ * görev tamamlanana kadar kendisi çalar. Ses kısılırsa yeniden açar.
+ */
 public class RingService extends Service {
     private final Handler h = new Handler(Looper.getMainLooper());
     private MediaPlayer player;
@@ -30,7 +35,9 @@ public class RingService extends Service {
     private AudioManager audio;
     private PowerManager.WakeLock wake;
     private int oldVolume = -1;
-    private boolean running;
+    private boolean running, loud;
+    private int quiet;
+    static final long MAX_MS = 45 * 60_000L;
 
     static void start(Context c) {
         if (Alarms.ringingSince(c) == 0) Alarms.setRinging(c, System.currentTimeMillis());
@@ -50,9 +57,8 @@ public class RingService extends Service {
             wake = getSystemService(PowerManager.class).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "aynaalarm:ring");
             wake.acquire(60 * 60_000L);
             audio = getSystemService(AudioManager.class);
-            oldVolume = audio.getStreamVolume(AudioManager.STREAM_ALARM);
-            play();
-            h.post(loop);
+            openMirror();
+            h.postDelayed(loop, 3000);
         }
         return START_STICKY;
     }
@@ -73,6 +79,20 @@ public class RingService extends Service {
                 .setContentIntent(pi).setFullScreenIntent(pi, true).build();
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK);
         else startForeground(1, n);
+    }
+
+    /** Başka uygulamanın kilit ekranı üstüne açılabilmesi için "üstte görünme" izni gerekir. */
+    private void openMirror() {
+        if (!Settings.canDrawOverlays(this)) return; // izin yoksa tam ekran bildirim açar
+        try { startActivity(new Intent(this, MirrorActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); }
+        catch (RuntimeException ignored) { }
+    }
+
+    /** Kendi sesimiz çalmazken sorulur: başka bir uygulama alarm sesi çalıyor mu? */
+    static boolean otherAlarmPlaying(Context c) {
+        for (AudioPlaybackConfiguration p : c.getSystemService(AudioManager.class).getActivePlaybackConfigurations())
+            if (p.getAudioAttributes().getUsage() == AudioAttributes.USAGE_ALARM) return true;
+        return false;
     }
 
     private void play() {
@@ -96,6 +116,16 @@ public class RingService extends Service {
 
     private final Runnable loop = new Runnable() {
         @Override public void run() {
+            if (System.currentTimeMillis() - Alarms.ringingSince(RingService.this) > MAX_MS) { finish(RingService.this); return; }
+            if (!loud) {
+                // Alarm melodisinin döngü arasındaki kısa boşlukları "kapatıldı" sanma
+                quiet = otherAlarmPlaying(RingService.this) ? 0 : quiet + 1;
+                if (quiet < 3) { h.postDelayed(this, 1000); return; }
+                loud = true;
+                oldVolume = audio.getStreamVolume(AudioManager.STREAM_ALARM);
+                play();
+                openMirror();
+            }
             try {
                 audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0);
             } catch (SecurityException ignored) { }
